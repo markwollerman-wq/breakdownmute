@@ -1,0 +1,50 @@
+name: Build plugin
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write          # lets the build publish a Release with the plugin file
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel --target BreakdownMute_VST3
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp -R "build/BreakdownMute_artefacts/Release/VST3/Breakdown Mute.vst3" dist/
+          codesign --force --deep -s - "dist/Breakdown Mute.vst3"
+          ARCHS=$(lipo -archs "dist/Breakdown Mute.vst3/Contents/MacOS/Breakdown Mute")
+          echo "Architectures: $ARCHS"
+          case "$ARCHS" in *x86_64*arm64*|*arm64*x86_64*) echo "Universal build OK" ;; *) echo "NOT UNIVERSAL - stopping"; exit 1 ;; esac
+          cd dist
+          ditto -c -k --keepParent "Breakdown Mute.vst3" BreakdownMute-VST3-mac.zip
+          rm -rf "Breakdown Mute.vst3"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BreakdownMute-macOS
+          path: dist
+
+      # Backup delivery: the same zip as a GitHub Release (Code tab > Releases),
+      # in case artifact downloads time out
+      - name: Publish release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" dist/BreakdownMute-VST3-mac.zip --repo "${{ github.repository }}" \
+            --title "Breakdown Mute build ${{ github.run_number }}" \
+            --notes "Mac build (Apple Silicon + Intel). Download BreakdownMute-VST3-mac.zip."
